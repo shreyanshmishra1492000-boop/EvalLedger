@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0f172a">
+    <title>EvalLedger — Evaluation Console</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="EvalLedger home">
+        <span class="brand-mark" aria-hidden="true">E</span>
+        <span>Eval<span class="brand-accent">Ledger</span></span>
+      </a>
+      <div class="topbar-meta">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span>Evaluation workspace</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar">
+        <section class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">01 / DATASET</p>
+              <h1>Create Test Suite</h1>
+            </div>
+          </div>
+          <p class="panel-description">Build reusable test cases to benchmark model outputs.</p>
+          <form id="suite-form" class="form-stack">
+            <label>
+              <span>Suite name</span>
+              <input name="name" maxlength="120" placeholder="Customer support eval" required>
+            </label>
+            <label>
+              <span>Description <small>optional</small></span>
+              <input name="description" maxlength="300" placeholder="Refund intent and urgency checks">
+            </label>
+            <div class="cases-heading">
+              <span class="field-title">Test cases</span>
+              <button class="button button-quiet button-small" id="add-case" type="button">＋ Add case</button>
+            </div>
+            <div id="case-rows" class="case-rows"></div>
+            <button class="button button-primary" type="submit">Create test suite <span aria-hidden="true">→</span></button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">02 / EXECUTION</p>
+              <h2>Trigger Eval Run</h2>
+            </div>
+          </div>
+          <p class="panel-description">Evaluate every case with a model and prompt template.</p>
+          <form id="run-form" class="form-stack">
+            <label>
+              <span>Test suite</span>
+              <select id="suite-select" name="suite_id" required>
+                <option value="">Loading suites…</option>
+              </select>
+            </label>
+            <label>
+              <span>Run label</span>
+              <input name="run_label" maxlength="100" value="v1-baseline" placeholder="v1-baseline" required>
+            </label>
+            <label>
+              <span>Model</span>
+              <select name="model_name" required>
+                <option value="mock-fast">mock-fast</option>
+                <option value="mock-expensive">mock-expensive</option>
+                <option value="gpt-4o-mini">gpt-4o-mini</option>
+                <option value="gpt-4o">gpt-4o</option>
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+              </select>
+            </label>
+            <label>
+              <span>Prompt template</span>
+              <textarea name="prompt_template" rows="5" required>You are a concise support assistant. Analyze the message and respond with JSON containing intent, priority, and summary.
+
+Message: {input}</textarea>
+            </label>
+            <p class="template-hint"><code>{input}</code> is replaced with each case input.</p>
+            <button class="button button-primary" type="submit">Run evaluation <span aria-hidden="true">↗</span></button>
+          </form>
+        </section>
+      </aside>
+
+      <section class="main-panel" aria-labelledby="runs-title">
+        <div class="main-heading">
+          <div>
+            <p class="eyebrow">MONITORING / RUN HISTORY</p>
+            <h2 id="runs-title">Recent Eval Runs</h2>
+            <p class="panel-description">Compare pass rates, spend, and latency across model evaluations.</p>
+          </div>
+          <button id="refresh-runs" class="button button-secondary" type="button" aria-label="Refresh runs">
+            <span aria-hidden="true">↻</span> Refresh
+          </button>
+        </div>
+        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+        <div id="runs-list" class="runs-list" aria-live="polite"></div>
+      </section>
+    </main>
+    <footer class="footer">
+      <span>EvalLedger</span>
+      <span>LLM output &amp; cost regression engine</span>
+    </footer>
+  </body>
+</html>
