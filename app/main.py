@@ -1,5 +1,4 @@
 import asyncio
-import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import MODEL_PRICING_PER_1M, settings
 from app.database import Base, engine, get_db
+from app.evaluator import evaluate_output
 from app.models import EvalResult, EvalRun, TestCase, TestSuite
 from app.runner import execute_llm_call
 from app.schemas import (
@@ -112,7 +112,9 @@ def _run_response(run: EvalRun) -> EvalRunResponse:
         created_at=run.created_at,
         total_cases=total_cases,
         passed_cases=passed_cases,
-        pass_rate=passed_cases / total_cases if total_cases else 0.0,
+        pass_rate=(
+            round((passed_cases / total_cases) * 100, 1) if total_cases else 0.0
+        ),
         total_cost_usd=round(sum(result.cost_usd for result in results), 6),
         avg_latency_ms=(
             round(sum(result.latency_ms for result in results) / total_cases, 2)
@@ -121,38 +123,6 @@ def _run_response(run: EvalRun) -> EvalRunResponse:
         ),
         results=results,
     )
-
-
-def _evaluate_output(output: str, case: TestCase, latency_ms: int) -> list[str]:
-    reasons: list[str] = []
-    parsed_output: object | None = None
-    valid_json = True
-    try:
-        parsed_output = json.loads(output)
-    except json.JSONDecodeError:
-        valid_json = False
-
-    if case.must_be_json and not valid_json:
-        reasons.append("Output is not valid JSON")
-
-    if case.required_json_keys:
-        if not valid_json or not isinstance(parsed_output, dict):
-            reasons.append("Required JSON keys could not be checked")
-        else:
-            required_keys = [
-                key.strip()
-                for key in case.required_json_keys.split(",")
-                if key.strip()
-            ]
-            missing_keys = [key for key in required_keys if key not in parsed_output]
-            if missing_keys:
-                reasons.append(f"Missing JSON keys: {', '.join(missing_keys)}")
-
-    if case.must_contain and case.must_contain not in output:
-        reasons.append(f"Output does not contain: {case.must_contain}")
-    if case.max_latency_ms is not None and latency_ms > case.max_latency_ms:
-        reasons.append(f"Latency exceeded {case.max_latency_ms} ms")
-    return reasons
 
 
 @app.post(
@@ -193,7 +163,7 @@ async def create_run(
 
     async def evaluate_case(
         case: TestCase,
-    ) -> tuple[TestCase, dict[str, str | int | float], list[str]]:
+    ) -> tuple[TestCase, dict[str, str | int | float], bool, str | None]:
         prompt = payload.prompt_template.replace("{input}", case.input_text)
         async with semaphore:
             try:
@@ -212,7 +182,7 @@ async def create_run(
                     "output_tokens": 0,
                     "latency_ms": 0,
                     "cost_usd": 0.0,
-                }, [failure]
+                }, False, failure
 
         raw_output = result["raw_output"]
         latency_ms = result["latency_ms"]
@@ -224,9 +194,9 @@ async def create_run(
                 "output_tokens": 0,
                 "latency_ms": 0,
                 "cost_usd": 0.0,
-            }, [failure]
-        failures = _evaluate_output(raw_output, case, latency_ms)
-        return case, result, failures
+            }, False, failure
+        passed, failure_reasons = evaluate_output(raw_output, latency_ms, case)
+        return case, result, passed, failure_reasons
 
     case_results = await asyncio.gather(
         *(evaluate_case(case) for case in suite.cases)
@@ -237,7 +207,7 @@ async def create_run(
         model_name=payload.model_name,
         prompt_template=payload.prompt_template,
     )
-    for case, result, failures in case_results:
+    for case, result, passed, failure_reasons in case_results:
         run.results.append(
             EvalResult(
                 case=case,
@@ -246,8 +216,8 @@ async def create_run(
                 output_tokens=int(result["output_tokens"]),
                 cost_usd=float(result["cost_usd"]),
                 latency_ms=int(result["latency_ms"]),
-                passed=not failures,
-                failure_reasons="; ".join(failures)[:300] if failures else None,
+                passed=passed,
+                failure_reasons=failure_reasons,
             )
         )
 
@@ -273,3 +243,27 @@ def list_runs(db: Session = Depends(get_db)) -> list[EvalRunResponse]:
         .order_by(EvalRun.created_at.desc())
     )
     return [_run_response(run) for run in db.scalars(statement).all()]
+
+
+@app.delete(
+    "/api/suites/{suite_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_suite(suite_id: int, db: Session = Depends(get_db)) -> None:
+    suite = db.get(TestSuite, suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail="Test suite not found.")
+    db.delete(suite)
+    db.commit()
+
+
+@app.delete(
+    "/api/runs/{run_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_run(run_id: int, db: Session = Depends(get_db)) -> None:
+    run = db.get(EvalRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Evaluation run not found.")
+    db.delete(run)
+    db.commit()

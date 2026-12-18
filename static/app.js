@@ -76,7 +76,40 @@ function addCaseRow(name = "", input = "") {
   caseInput.required = true;
   caseInput.value = input;
 
-  row.append(header, caseName, caseInput);
+  const jsonAssertion = document.createElement("label");
+  jsonAssertion.className = "checkbox-label";
+  const mustBeJson = document.createElement("input");
+  mustBeJson.className = "case-must-be-json";
+  mustBeJson.type = "checkbox";
+  jsonAssertion.append(mustBeJson);
+  appendText(jsonAssertion, "span", "", "Must be valid JSON");
+
+  const requiredKeys = document.createElement("input");
+  requiredKeys.className = "case-required-json-keys";
+  requiredKeys.placeholder = "Required JSON keys (e.g., intent, priority)";
+  requiredKeys.setAttribute("aria-label", "Required JSON keys");
+
+  const mustContain = document.createElement("input");
+  mustContain.className = "case-must-contain";
+  mustContain.placeholder = "Must contain text (optional)";
+  mustContain.setAttribute("aria-label", "Must contain text");
+
+  const maxLatency = document.createElement("input");
+  maxLatency.className = "case-max-latency";
+  maxLatency.type = "number";
+  maxLatency.min = "1";
+  maxLatency.placeholder = "Max latency (ms, optional)";
+  maxLatency.setAttribute("aria-label", "Max latency in milliseconds");
+
+  row.append(
+    header,
+    caseName,
+    caseInput,
+    jsonAssertion,
+    requiredKeys,
+    mustContain,
+    maxLatency,
+  );
   caseRows.append(row);
   updateCaseNumbers();
 }
@@ -114,15 +147,20 @@ function renderResult(result) {
     appendText(inputBlock, "pre", "", result.case_input);
     card.append(inputBlock);
   }
+  if (result.passed === false) {
+    appendText(
+      card,
+      "p",
+      "failure-banner",
+      result.failure_reasons || "No failure details were recorded.",
+    );
+  }
   const outputBlock = document.createElement("div");
   outputBlock.className = "case-block";
   appendText(outputBlock, "span", "case-block-label", "Raw model response");
   appendText(outputBlock, "pre", "", result.raw_output);
   card.append(outputBlock);
 
-  if (result.failure_reasons) {
-    appendText(card, "p", "failure-text", result.failure_reasons);
-  }
   return card;
 }
 
@@ -142,12 +180,16 @@ function renderRun(run) {
   const passMetric = document.createElement("div");
   passMetric.className = "metric metric-pass";
   appendText(passMetric, "span", "metric-label", "PASS RATE");
-  const passClass = run.pass_rate === 1 ? "pass-good" : run.pass_rate === 0 ? "pass-bad" : "";
+  const passClass = run.pass_rate === 100
+    ? "pass-good"
+    : run.pass_rate === 0
+      ? "pass-bad"
+      : "pass-warn";
   appendText(
     passMetric,
     "strong",
     `metric-value ${passClass}`,
-    `${(run.pass_rate * 100).toFixed(1)}% (${run.passed_cases}/${run.total_cases})`,
+    `${Number(run.pass_rate).toFixed(1)}% (${run.passed_cases}/${run.total_cases})`,
   );
   summary.append(passMetric);
 
@@ -171,6 +213,24 @@ function renderRun(run) {
   detailsHeading.className = "details-heading";
   appendText(detailsHeading, "span", "", `${run.results.length} case results`);
   appendText(detailsHeading, "span", "prompt-preview", `Prompt: ${run.prompt_template}`);
+  const deleteButton = appendText(
+    detailsHeading,
+    "button",
+    "button button-danger button-small",
+    "Delete Run",
+  );
+  deleteButton.type = "button";
+  deleteButton.addEventListener("click", async () => {
+    deleteButton.disabled = true;
+    try {
+      await requestJson(`/api/runs/${run.id}`, { method: "DELETE" });
+      await loadRuns();
+      showNotice(`Evaluation "${run.run_label}" deleted.`);
+    } catch (error) {
+      showNotice(error.message || "Unable to delete evaluation run.", true);
+      deleteButton.disabled = false;
+    }
+  });
   details.append(detailsHeading);
   run.results.forEach((result) => details.append(renderResult(result)));
   card.append(details);
@@ -233,6 +293,13 @@ suiteForm.addEventListener("submit", async (event) => {
   const cases = [...caseRows.children].map((row) => ({
     name: row.querySelector(".case-name").value.trim(),
     input_text: row.querySelector(".case-input").value.trim(),
+    must_be_json: row.querySelector(".case-must-be-json").checked,
+    required_json_keys:
+      row.querySelector(".case-required-json-keys").value.trim() || null,
+    must_contain: row.querySelector(".case-must-contain").value.trim() || null,
+    max_latency_ms: row.querySelector(".case-max-latency").value
+      ? Number(row.querySelector(".case-max-latency").value)
+      : null,
   }));
   try {
     const suite = await requestJson("/api/suites", {
@@ -273,7 +340,7 @@ runForm.addEventListener("submit", async (event) => {
       }),
     });
     await loadRuns();
-    showNotice(`Evaluation "${run.run_label}" finished: ${(run.pass_rate * 100).toFixed(1)}% passed.`);
+    showNotice(`Evaluation "${run.run_label}" finished: ${Number(run.pass_rate).toFixed(1)}% passed.`);
   } catch (error) {
     showNotice(error.message || "Unable to run evaluation.", true);
   } finally {
