@@ -91,6 +91,33 @@ Message: {input}</textarea>
       </aside>
 
       <section class="main-panel" aria-labelledby="runs-title">
+        <section class="compare-panel" aria-labelledby="compare-title">
+          <div class="compare-heading">
+            <div>
+              <p class="eyebrow">REGRESSION ANALYSIS</p>
+              <h2 id="compare-title">Regression Compare (Baseline vs. Candidate)</h2>
+            </div>
+          </div>
+          <div class="compare-controls">
+            <label>
+              <span>Baseline Run</span>
+              <select id="baseline-run-select" aria-label="Baseline Run">
+                <option value="">Loading runs…</option>
+              </select>
+            </label>
+            <label>
+              <span>Candidate Run</span>
+              <select id="candidate-run-select" aria-label="Candidate Run">
+                <option value="">Loading runs…</option>
+              </select>
+            </label>
+            <button id="compare-runs" class="button button-primary" type="button" disabled>
+              Compare Runs
+            </button>
+          </div>
+          <div id="compare-results" aria-live="polite"></div>
+        </section>
+
         <div class="main-heading">
           <div>
             <p class="eyebrow">MONITORING / RUN HISTORY</p>

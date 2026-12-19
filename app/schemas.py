@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -70,3 +71,49 @@ class EvalRunResponse(EvalRunCreate):
     total_cost_usd: float = 0.0
     avg_latency_ms: float = 0.0
     results: list[EvalResultResponse] = Field(default_factory=list)
+
+
+class CaseDiffResponse(BaseModel):
+    case_id: int
+    case_name: str
+    status: Literal[
+        "REGRESSED",
+        "FIXED",
+        "UNCHANGED_PASS",
+        "UNCHANGED_FAIL",
+        "NEW_CASE",
+    ]
+    baseline_passed: bool | None
+    candidate_passed: bool | None
+    baseline_cost_usd: float
+    candidate_cost_usd: float
+    cost_diff_usd: float
+    baseline_latency_ms: int
+    candidate_latency_ms: int
+    latency_diff_ms: int
+    baseline_output: str | None
+    candidate_output: str | None
+    candidate_failure_reasons: str | None
+
+
+class RunCompareResponse(BaseModel):
+    suite_id: int
+    baseline_run_id: int
+    baseline_label: str
+    baseline_model: str
+    candidate_run_id: int
+    candidate_label: str
+    candidate_model: str
+    baseline_pass_rate: float
+    candidate_pass_rate: float
+    pass_rate_delta: float
+    baseline_total_cost_usd: float
+    candidate_total_cost_usd: float
+    cost_delta_usd: float
+    cost_delta_pct: float | None
+    baseline_avg_latency_ms: float
+    candidate_avg_latency_ms: float
+    latency_delta_ms: float
+    regressed_count: int
+    fixed_count: int
+    case_diffs: list[CaseDiffResponse]

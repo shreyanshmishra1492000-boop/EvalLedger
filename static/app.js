@@ -4,6 +4,10 @@ const caseRows = document.querySelector("#case-rows");
 const suiteSelect = document.querySelector("#suite-select");
 const runsList = document.querySelector("#runs-list");
 const notice = document.querySelector("#notice");
+const baselineRunSelect = document.querySelector("#baseline-run-select");
+const candidateRunSelect = document.querySelector("#candidate-run-select");
+const compareButton = document.querySelector("#compare-runs");
+const compareResults = document.querySelector("#compare-results");
 
 function showNotice(message, isError = false) {
   notice.textContent = message;
@@ -116,6 +120,173 @@ function addCaseRow(name = "", input = "") {
 
 function formatCost(value) {
   return `$${Number(value).toFixed(6)}`;
+}
+
+function formatSigned(value, digits = 1) {
+  const numericValue = Number(value);
+  return `${numericValue > 0 ? "+" : ""}${numericValue.toFixed(digits)}`;
+}
+
+function renderComparison(comparison) {
+  compareResults.replaceChildren();
+
+  const kpis = document.createElement("div");
+  kpis.className = "compare-kpis";
+  const passClass = comparison.pass_rate_delta >= 0 ? "positive" : "negative";
+  const passCard = createKpiCard(
+    "Pass Rate Delta",
+    `${formatSigned(comparison.pass_rate_delta)}%`,
+    passClass,
+  );
+  const regressionCard = createKpiCard(
+    "Regressions Caught",
+    String(comparison.regressed_count),
+    comparison.regressed_count > 0 ? "regressions" : "neutral",
+  );
+  const costClass = comparison.cost_delta_usd > 0
+    ? "negative"
+    : comparison.cost_delta_usd < 0
+      ? "positive"
+      : "neutral";
+  const costPercentage = comparison.cost_delta_pct === null
+    ? "N/A"
+    : `${formatSigned(comparison.cost_delta_pct)}%`;
+  const costSign = comparison.cost_delta_usd > 0
+    ? "+"
+    : comparison.cost_delta_usd < 0
+      ? "-"
+      : "";
+  const costCard = createKpiCard(
+    "Cost Delta",
+    `${costSign}${formatCost(Math.abs(comparison.cost_delta_usd))} / ${costPercentage}`,
+    costClass,
+  );
+  const latencyClass = comparison.latency_delta_ms > 0
+    ? "negative"
+    : comparison.latency_delta_ms < 0
+      ? "positive"
+      : "neutral";
+  const latencyCard = createKpiCard(
+    "Latency Delta",
+    `${formatSigned(comparison.latency_delta_ms, 0)} ms`,
+    latencyClass,
+  );
+  kpis.append(passCard, regressionCard, costCard, latencyCard);
+  compareResults.append(kpis);
+
+  const tableSection = document.createElement("section");
+  tableSection.className = "diff-section";
+  const tableHeading = document.createElement("div");
+  tableHeading.className = "diff-heading";
+  appendText(tableHeading, "h3", "", "Case-by-Case Diff Table");
+  appendText(
+    tableHeading,
+    "span",
+    "diff-run-labels",
+    `${comparison.baseline_label} (${comparison.baseline_model}) → ${comparison.candidate_label} (${comparison.candidate_model})`,
+  );
+  tableSection.append(tableHeading);
+
+  const tableWrapper = document.createElement("div");
+  tableWrapper.className = "diff-table-wrapper";
+  const table = document.createElement("table");
+  table.className = "diff-table";
+  const header = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  [
+    "Case Name",
+    "Status",
+    "Cost Diff",
+    "Latency Diff",
+    "Candidate Failure Reasons",
+    "Baseline vs. Candidate Outputs",
+  ].forEach((label) => appendText(headerRow, "th", "", label));
+  header.append(headerRow);
+  table.append(header);
+  const body = document.createElement("tbody");
+
+  if (!comparison.case_diffs.length) {
+    const emptyRow = document.createElement("tr");
+    const emptyCell = appendText(emptyRow, "td", "diff-empty", "No candidate case results to compare.");
+    emptyCell.colSpan = 6;
+    body.append(emptyRow);
+  }
+
+  comparison.case_diffs.forEach((diff) => {
+    const row = document.createElement("tr");
+    appendText(row, "td", "diff-case-name", diff.case_name);
+    appendText(
+      row,
+      "td",
+      `diff-status ${diff.status.toLowerCase()}`,
+      diff.status.replace(/_/g, " "),
+    );
+    appendText(
+      row,
+      "td",
+      `diff-number ${diff.cost_diff_usd > 0 ? "negative" : diff.cost_diff_usd < 0 ? "positive" : ""}`,
+      `${diff.cost_diff_usd > 0 ? "+" : diff.cost_diff_usd < 0 ? "-" : ""}${formatCost(Math.abs(diff.cost_diff_usd))}`,
+    );
+    appendText(
+      row,
+      "td",
+      `diff-number ${diff.latency_diff_ms > 0 ? "negative" : diff.latency_diff_ms < 0 ? "positive" : ""}`,
+      `${formatSigned(diff.latency_diff_ms, 0)} ms`,
+    );
+    appendText(row, "td", "diff-failure", diff.candidate_failure_reasons || "—");
+
+    const outputsCell = document.createElement("td");
+    const outputs = document.createElement("details");
+    outputs.className = "diff-outputs";
+    appendText(outputs, "summary", "", "View outputs");
+    const outputGrid = document.createElement("div");
+    outputGrid.className = "diff-output-grid";
+    const baselineBlock = document.createElement("div");
+    appendText(baselineBlock, "span", "case-block-label", "Baseline");
+    appendText(baselineBlock, "pre", "", diff.baseline_output ?? "No baseline result for this case.");
+    const candidateBlock = document.createElement("div");
+    appendText(candidateBlock, "span", "case-block-label", "Candidate");
+    appendText(candidateBlock, "pre", "", diff.candidate_output ?? "No candidate output recorded.");
+    outputGrid.append(baselineBlock, candidateBlock);
+    outputs.append(outputGrid);
+    outputsCell.append(outputs);
+    row.append(outputsCell);
+    body.append(row);
+  });
+
+  table.append(body);
+  tableWrapper.append(table);
+  tableSection.append(tableWrapper);
+  compareResults.append(tableSection);
+}
+
+function createKpiCard(label, value, tone) {
+  const card = document.createElement("article");
+  card.className = `compare-kpi ${tone}`;
+  appendText(card, "span", "metric-label", label);
+  appendText(card, "strong", "compare-kpi-value", value);
+  return card;
+}
+
+async function compareRuns() {
+  clearNotice();
+  compareResults.replaceChildren();
+  compareButton.disabled = true;
+  try {
+    const baselineId = baselineRunSelect.value;
+    const candidateId = candidateRunSelect.value;
+    if (!baselineId || !candidateId) {
+      throw new Error("Select both a baseline and candidate run.");
+    }
+    const comparison = await requestJson(
+      `/api/runs/compare?baseline_id=${encodeURIComponent(baselineId)}&candidate_id=${encodeURIComponent(candidateId)}`,
+    );
+    renderComparison(comparison);
+  } catch (error) {
+    showNotice(error.message || "Unable to compare evaluation runs.", true);
+  } finally {
+    compareButton.disabled = !baselineRunSelect.value || !candidateRunSelect.value;
+  }
 }
 
 function renderResult(result) {
@@ -259,6 +430,38 @@ async function loadSuites() {
 
 async function loadRuns() {
   const runs = await requestJson("/api/runs");
+  const previousBaseline = baselineRunSelect.value;
+  const previousCandidate = candidateRunSelect.value;
+  [baselineRunSelect, candidateRunSelect].forEach((select) => {
+    select.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = runs.length ? "Select a run" : "No runs available";
+    select.append(placeholder);
+    runs.forEach((run) => {
+      const option = document.createElement("option");
+      option.value = String(run.id);
+      option.textContent = `${run.run_label} (${run.model_name} - Suite #${run.suite_id})`;
+      select.append(option);
+    });
+    select.disabled = runs.length === 0;
+  });
+  if (runs.some((run) => String(run.id) === previousCandidate)) {
+    candidateRunSelect.value = previousCandidate;
+  } else if (runs.length) {
+    candidateRunSelect.value = String(runs[0].id);
+  }
+  if (runs.some((run) => String(run.id) === previousBaseline)) {
+    baselineRunSelect.value = previousBaseline;
+  } else if (runs.length) {
+    const candidateRun = runs.find((run) => String(run.id) === candidateRunSelect.value);
+    const baselineRun = runs.find(
+      (run) => String(run.id) !== candidateRunSelect.value
+        && run.suite_id === candidateRun.suite_id,
+    ) || candidateRun;
+    baselineRunSelect.value = String(baselineRun.id);
+  }
+  compareButton.disabled = !baselineRunSelect.value || !candidateRunSelect.value;
   runsList.replaceChildren();
   if (!runs.length) {
     const empty = document.createElement("div");
@@ -283,6 +486,13 @@ async function refreshDashboard() {
 
 document.querySelector("#add-case").addEventListener("click", () => addCaseRow());
 document.querySelector("#refresh-runs").addEventListener("click", refreshDashboard);
+compareButton.addEventListener("click", compareRuns);
+function updateCompareSelection() {
+  compareResults.replaceChildren();
+  compareButton.disabled = !baselineRunSelect.value || !candidateRunSelect.value;
+}
+baselineRunSelect.addEventListener("change", updateCompareSelection);
+candidateRunSelect.addEventListener("change", updateCompareSelection);
 
 suiteForm.addEventListener("submit", async (event) => {
   event.preventDefault();

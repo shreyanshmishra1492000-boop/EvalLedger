@@ -17,9 +17,11 @@ from app.evaluator import evaluate_output
 from app.models import EvalResult, EvalRun, TestCase, TestSuite
 from app.runner import execute_llm_call
 from app.schemas import (
+    CaseDiffResponse,
     EvalResultResponse,
     EvalRunCreate,
     EvalRunResponse,
+    RunCompareResponse,
     TestSuiteCreate,
     TestSuiteResponse,
 )
@@ -243,6 +245,123 @@ def list_runs(db: Session = Depends(get_db)) -> list[EvalRunResponse]:
         .order_by(EvalRun.created_at.desc())
     )
     return [_run_response(run) for run in db.scalars(statement).all()]
+
+
+@app.get("/api/runs/compare", response_model=RunCompareResponse)
+def compare_runs(
+    baseline_id: int,
+    candidate_id: int,
+    db: Session = Depends(get_db),
+) -> RunCompareResponse:
+    def load_run(run_id: int) -> EvalRun | None:
+        statement = (
+            select(EvalRun)
+            .where(EvalRun.id == run_id)
+            .options(selectinload(EvalRun.results).selectinload(EvalResult.case))
+        )
+        return db.scalar(statement)
+
+    baseline_run = load_run(baseline_id)
+    candidate_run = load_run(candidate_id)
+    if baseline_run is None or candidate_run is None:
+        raise HTTPException(status_code=404, detail="Evaluation run not found.")
+    if baseline_run.suite_id != candidate_run.suite_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot compare runs from different test suites",
+        )
+
+    baseline_map = {result.case_id: result for result in baseline_run.results}
+    case_diffs: list[CaseDiffResponse] = []
+    for candidate_result in candidate_run.results:
+        baseline_result = baseline_map.get(candidate_result.case_id)
+        if baseline_result is None:
+            case_status = "NEW_CASE"
+        elif baseline_result.passed and not candidate_result.passed:
+            case_status = "REGRESSED"
+        elif not baseline_result.passed and candidate_result.passed:
+            case_status = "FIXED"
+        elif baseline_result.passed:
+            case_status = "UNCHANGED_PASS"
+        else:
+            case_status = "UNCHANGED_FAIL"
+
+        baseline_cost = baseline_result.cost_usd if baseline_result else 0.0
+        baseline_latency = baseline_result.latency_ms if baseline_result else 0
+        case_diffs.append(
+            CaseDiffResponse(
+                case_id=candidate_result.case_id,
+                case_name=candidate_result.case.name,
+                status=case_status,
+                baseline_passed=baseline_result.passed if baseline_result else None,
+                candidate_passed=candidate_result.passed,
+                baseline_cost_usd=baseline_cost,
+                candidate_cost_usd=candidate_result.cost_usd,
+                cost_diff_usd=round(candidate_result.cost_usd - baseline_cost, 6),
+                baseline_latency_ms=baseline_latency,
+                candidate_latency_ms=candidate_result.latency_ms,
+                latency_diff_ms=candidate_result.latency_ms - baseline_latency,
+                baseline_output=baseline_result.raw_output if baseline_result else None,
+                candidate_output=candidate_result.raw_output,
+                candidate_failure_reasons=candidate_result.failure_reasons,
+            )
+        )
+
+    baseline_results = baseline_run.results
+    candidate_results = candidate_run.results
+    baseline_count = len(baseline_results)
+    candidate_count = len(candidate_results)
+    baseline_passed_count = sum(result.passed for result in baseline_results)
+    candidate_passed_count = sum(result.passed for result in candidate_results)
+    baseline_pass_rate = (
+        round(baseline_passed_count / baseline_count * 100, 1)
+        if baseline_count
+        else 0.0
+    )
+    candidate_pass_rate = (
+        round(candidate_passed_count / candidate_count * 100, 1)
+        if candidate_count
+        else 0.0
+    )
+    baseline_cost = sum(result.cost_usd for result in baseline_results)
+    candidate_cost = sum(result.cost_usd for result in candidate_results)
+    baseline_avg_latency = (
+        sum(result.latency_ms for result in baseline_results) / baseline_count
+        if baseline_count
+        else 0.0
+    )
+    candidate_avg_latency = (
+        sum(result.latency_ms for result in candidate_results) / candidate_count
+        if candidate_count
+        else 0.0
+    )
+
+    return RunCompareResponse(
+        suite_id=baseline_run.suite_id,
+        baseline_run_id=baseline_run.id,
+        baseline_label=baseline_run.run_label,
+        baseline_model=baseline_run.model_name,
+        candidate_run_id=candidate_run.id,
+        candidate_label=candidate_run.run_label,
+        candidate_model=candidate_run.model_name,
+        baseline_pass_rate=baseline_pass_rate,
+        candidate_pass_rate=candidate_pass_rate,
+        pass_rate_delta=round(candidate_pass_rate - baseline_pass_rate, 1),
+        baseline_total_cost_usd=round(baseline_cost, 6),
+        candidate_total_cost_usd=round(candidate_cost, 6),
+        cost_delta_usd=round(candidate_cost - baseline_cost, 6),
+        cost_delta_pct=(
+            round(((candidate_cost - baseline_cost) / baseline_cost) * 100, 1)
+            if baseline_cost > 0
+            else None
+        ),
+        baseline_avg_latency_ms=round(baseline_avg_latency, 2),
+        candidate_avg_latency_ms=round(candidate_avg_latency, 2),
+        latency_delta_ms=round(candidate_avg_latency - baseline_avg_latency, 2),
+        regressed_count=sum(diff.status == "REGRESSED" for diff in case_diffs),
+        fixed_count=sum(diff.status == "FIXED" for diff in case_diffs),
+        case_diffs=case_diffs,
+    )
 
 
 @app.delete(
