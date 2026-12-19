@@ -18,6 +18,7 @@ from app.models import EvalResult, EvalRun, TestCase, TestSuite
 from app.runner import execute_llm_call
 from app.schemas import (
     CaseDiffResponse,
+    DemoSeedResponse,
     EvalResultResponse,
     EvalRunCreate,
     EvalRunResponse,
@@ -42,6 +43,177 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 @app.get("/", include_in_schema=False)
 def dashboard() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.post(
+    "/api/demo/seed",
+    response_model=DemoSeedResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def seed_demo_data(db: Session = Depends(get_db)) -> DemoSeedResponse:
+    demo_suite_name = "Demo: Support Ticket Extractor"
+    existing_suite_id = db.scalar(
+        select(TestSuite.id).where(TestSuite.name == demo_suite_name)
+    )
+    if existing_suite_id is not None:
+        raise HTTPException(status_code=400, detail="Demo suite already exists")
+
+    suite = TestSuite(
+        name=demo_suite_name,
+        description="A support-ticket extraction benchmark with a deliberate JSON regression.",
+        cases=[
+            TestCase(
+                name="Refund Request",
+                input_text=(
+                    "I was charged twice for my last order. Please refund the "
+                    "duplicate charge as soon as possible."
+                ),
+                must_be_json=True,
+                required_json_keys="intent,priority",
+                max_latency_ms=1000,
+            ),
+            TestCase(
+                name="API Timeout Bug",
+                input_text=(
+                    "Our integration times out intermittently when calling "
+                    "POST /v1/invoices. Can you investigate?"
+                ),
+                must_be_json=True,
+                required_json_keys="intent,priority",
+                max_latency_ms=1000,
+            ),
+            TestCase(
+                name="Enterprise Pricing Inquiry",
+                input_text=(
+                    "We are evaluating your platform for 500 employees. "
+                    "Could you share enterprise pricing and volume discounts?"
+                ),
+                must_be_json=True,
+                required_json_keys="intent,priority",
+                max_latency_ms=1000,
+            ),
+        ],
+    )
+
+    baseline = EvalRun(
+        suite=suite,
+        run_label="v1-prompt-clean",
+        model_name="gpt-4o-mini",
+        prompt_template=(
+            "Extract the support ticket intent and priority. Return a JSON "
+            "object with intent, priority, and summary. Ticket: {input}"
+        ),
+    )
+    baseline_outputs = [
+        (
+            '{"intent":"refund_request","priority":"high","summary":"Customer '
+            'was charged twice and requests a refund for the duplicate charge."}',
+            46,
+            25,
+        ),
+        (
+            '{"intent":"technical_issue","priority":"high","summary":"Customer '
+            'reports intermittent timeouts on POST /v1/invoices."}',
+            44,
+            24,
+        ),
+        (
+            '{"intent":"pricing_inquiry","priority":"medium","summary":"A '
+            '500-seat prospect requests enterprise pricing and volume discounts."}',
+            45,
+            26,
+        ),
+    ]
+    for case, (output, input_tokens, output_tokens) in zip(
+        suite.cases, baseline_outputs
+    ):
+        baseline.results.append(
+            EvalResult(
+                case=case,
+                raw_output=output,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cost_usd=0.000022,
+                latency_ms=420,
+                passed=True,
+            )
+        )
+    candidate = EvalRun(
+            suite=suite,
+        run_label="v2-prompt-regressed",
+        model_name="gemini-2.5-flash",
+        prompt_template=(
+            "Return concise intent and priority for this ticket. Ticket: {input}"
+        ),
+    )
+    candidate_outputs = [
+        (
+            '{"intent":"refund_request","priority":"high","summary":"Duplicate '
+            'charge refund requested."}',
+            38,
+            16,
+            275,
+            True,
+            None,
+        ),
+        (
+            '```json\n{"intent":"technical_issue","priority":"high"}\n```',
+            39,
+            17,
+            290,
+            False,
+            "Invalid JSON output",
+        ),
+        (
+            '{"intent":"pricing_inquiry","priority":"medium","summary":"500-seat '
+            'prospect asks about enterprise pricing."}',
+            37,
+            16,
+            280,
+            True,
+            None,
+        ),
+    ]
+    for case, (
+        output,
+        input_tokens,
+        output_tokens,
+        latency_ms,
+        passed,
+        failure_reasons,
+    ) in zip(suite.cases, candidate_outputs):
+        candidate.results.append(
+            EvalResult(
+                case=case,
+                raw_output=output,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cost_usd=0.000015,
+                latency_ms=latency_ms,
+                passed=passed,
+                failure_reasons=failure_reasons,
+            )
+        )
+
+    db.add_all([suite, baseline, candidate])
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        existing_suite_id = db.scalar(
+            select(TestSuite.id).where(TestSuite.name == demo_suite_name)
+        )
+        if existing_suite_id is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="Demo suite already exists",
+            ) from error
+        raise
+
+    return DemoSeedResponse(
+        message="Demo suite and sample runs created",
+        suite_id=suite.id,
+    )
 
 
 @app.post(

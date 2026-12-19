@@ -39,6 +39,7 @@ body {
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-size: 15px; font-weight: 720; letter-spacing: -.025em; text-decoration: none; }
 .brand-mark { width: 27px; height: 27px; display: grid; place-items: center; border: 1px solid rgb(56 189 248 / 40%); border-radius: 8px; background: rgb(14 165 233 / 12%); color: var(--accent); font-family: var(--mono); font-size: 14px; }
 .brand-accent { color: #7dd3fc; }
+.topbar-actions { display: flex; align-items: center; gap: 20px; }
 .topbar-meta { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px rgb(74 222 128 / 40%); }
 
@@ -107,6 +108,8 @@ select { color-scheme: dark; }
 .diff-section { margin-top: 19px; }
 .diff-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .diff-heading h3 { margin: 0; color: #e2e8f0; font-size: 12px; font-weight: 650; }
+.diff-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.copy-report-button { white-space: nowrap; }
 .diff-run-labels { color: var(--faint); font-size: 10px; }
 .diff-table-wrapper { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
 .diff-table { width: 100%; border-collapse: collapse; text-align: left; }
@@ -186,6 +189,8 @@ select { color-scheme: dark; }
 
 @media (max-width: 720px) {
   .topbar { height: 58px; padding: 0 17px; }
+  .topbar-actions { flex: 1; justify-content: flex-end; gap: 8px; }
+  .topbar-meta { display: none; }
   .layout { display: flex; flex-direction: column; padding: 20px 14px 32px; }
   .sidebar { display: contents; }
   .main-panel { order: -1; }

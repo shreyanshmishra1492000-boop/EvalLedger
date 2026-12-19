@@ -117,3 +117,8 @@ class RunCompareResponse(BaseModel):
     regressed_count: int
     fixed_count: int
     case_diffs: list[CaseDiffResponse]
+
+
+class DemoSeedResponse(BaseModel):
+    message: Literal["Demo suite and sample runs created"]
+    suite_id: int

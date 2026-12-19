@@ -8,6 +8,7 @@ const baselineRunSelect = document.querySelector("#baseline-run-select");
 const candidateRunSelect = document.querySelector("#candidate-run-select");
 const compareButton = document.querySelector("#compare-runs");
 const compareResults = document.querySelector("#compare-results");
+const demoButton = document.querySelector("#load-demo");
 
 function showNotice(message, isError = false) {
   notice.textContent = message;
@@ -127,6 +128,44 @@ function formatSigned(value, digits = 1) {
   return `${numericValue > 0 ? "+" : ""}${numericValue.toFixed(digits)}`;
 }
 
+function markdownCell(value) {
+  return String(value ?? "—")
+    .replace(/\|/g, "\\|")
+    .replace(/\r?\n/g, " ");
+}
+
+function createMarkdownReport(comparison) {
+  const costSign = comparison.cost_delta_usd > 0
+    ? "+"
+    : comparison.cost_delta_usd < 0
+      ? "-"
+      : "";
+  const costDelta = `${costSign}${formatCost(Math.abs(comparison.cost_delta_usd))}`;
+  const costPercentage = comparison.cost_delta_pct === null
+    ? "N/A"
+    : `${formatSigned(comparison.cost_delta_pct)}%`;
+  const caseRows = comparison.case_diffs.map(
+    (diff) => `| ${markdownCell(diff.case_name)} | ${diff.status} | ${markdownCell(diff.candidate_failure_reasons)} |`,
+  );
+  return [
+    "# EvalLedger Regression Report",
+    "",
+    `**Baseline:** ${markdownCell(comparison.baseline_label)} (${markdownCell(comparison.baseline_model)})`,
+    `**Candidate:** ${markdownCell(comparison.candidate_label)} (${markdownCell(comparison.candidate_model)})`,
+    "",
+    "| Metric | Result |",
+    "| --- | ---: |",
+    `| Pass Rate Delta | ${formatSigned(comparison.pass_rate_delta)}% |`,
+    `| Regressions Caught | ${comparison.regressed_count} |`,
+    `| Cost Delta | ${costDelta} (${costPercentage}) |`,
+    `| Latency Delta | ${formatSigned(comparison.latency_delta_ms, 0)} ms |`,
+    "",
+    "| Case | Status | Candidate Failure Reasons |",
+    "| --- | --- | --- |",
+    ...(caseRows.length ? caseRows : ["| No cases | — | — |"]),
+  ].join("\n");
+}
+
 function renderComparison(comparison) {
   compareResults.replaceChildren();
 
@@ -179,12 +218,33 @@ function renderComparison(comparison) {
   const tableHeading = document.createElement("div");
   tableHeading.className = "diff-heading";
   appendText(tableHeading, "h3", "", "Case-by-Case Diff Table");
+  const headingActions = document.createElement("div");
+  headingActions.className = "diff-heading-actions";
   appendText(
-    tableHeading,
+    headingActions,
     "span",
     "diff-run-labels",
     `${comparison.baseline_label} (${comparison.baseline_model}) → ${comparison.candidate_label} (${comparison.candidate_model})`,
   );
+  const copyReportButton = appendText(
+    headingActions,
+    "button",
+    "button button-secondary button-small copy-report-button",
+    "Copy PR Markdown Report",
+  );
+  copyReportButton.type = "button";
+  copyReportButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(createMarkdownReport(comparison));
+      copyReportButton.textContent = "Copied!";
+      window.setTimeout(() => {
+        copyReportButton.textContent = "Copy PR Markdown Report";
+      }, 1600);
+    } catch (error) {
+      showNotice(error.message || "Unable to copy the Markdown report.", true);
+    }
+  });
+  tableHeading.append(headingActions);
   tableSection.append(tableHeading);
 
   const tableWrapper = document.createElement("div");
@@ -487,6 +547,23 @@ async function refreshDashboard() {
 document.querySelector("#add-case").addEventListener("click", () => addCaseRow());
 document.querySelector("#refresh-runs").addEventListener("click", refreshDashboard);
 compareButton.addEventListener("click", compareRuns);
+demoButton.addEventListener("click", async () => {
+  clearNotice();
+  demoButton.disabled = true;
+  try {
+    await requestJson("/api/demo/seed", { method: "POST" });
+    await Promise.all([loadSuites(), loadRuns()]);
+    showNotice("Demo suite and sample runs are ready to compare.");
+  } catch (error) {
+    if (error.message === "Demo suite already exists") {
+      showNotice("Demo data is already loaded.");
+    } else {
+      showNotice(error.message || "Unable to load demo data.", true);
+    }
+  } finally {
+    demoButton.disabled = false;
+  }
+});
 function updateCompareSelection() {
   compareResults.replaceChildren();
   compareButton.disabled = !baselineRunSelect.value || !candidateRunSelect.value;
