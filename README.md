@@ -2,6 +2,10 @@
 
 EvalLedger is a prompt-evaluation workspace for tracking model quality, latency, and cost as prompts change. Create assertion-backed test suites, run them against mock or hosted models, and compare runs before a prompt revision ships.
 
+## Live Demo
+
+Visit [https://eval-ledger.onrender.com](https://eval-ledger.onrender.com) and click **Load Demo Data** to populate sample runs immediately.
+
 ## Product Highlights
 
 - **Dark Fintech dashboard:** An obsidian-and-charcoal ledger interface with warm gold accents, compact monospace metrics, and responsive cards.
