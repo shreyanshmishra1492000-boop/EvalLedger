@@ -4,6 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     APP_NAME: str = "EvalLedger"
     DATABASE_URL: str = "sqlite:///./eval_ledger.db"
+    ALLOWED_ORIGINS: str = "*"
     OPENAI_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
 

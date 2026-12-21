@@ -1,3 +1,9 @@
+// Replace this with the exact Render API URL after deployment.
+const API_BASE =
+  window.location.hostname === "localhost" ||
+  window.location.hostname === "127.0.0.1"
+    ? ""
+    : "https://eval-ledger-api.onrender.com";
 const svgNamespace = "http://www.w3.org/2000/svg";
 const suiteForm = document.querySelector("#suite-form");
 const runForm = document.querySelector("#run-form");
@@ -44,7 +50,7 @@ function clearNotice() {
 }
 
 async function requestJson(path, options = {}) {
-  const response = await fetch(path, {
+  const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
   });
