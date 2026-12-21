@@ -1,9 +1,9 @@
 // Replace this with the exact Render API URL after deployment.
 const API_BASE =
-  window.location.hostname === "localhost" ||
-  window.location.hostname === "127.0.0.1"
+  window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
     ? ""
-    : "https://eval-ledger-api.onrender.com";
+    : "https://evalledger.onrender.com";
+
 const svgNamespace = "http://www.w3.org/2000/svg";
 const suiteForm = document.querySelector("#suite-form");
 const runForm = document.querySelector("#run-form");
