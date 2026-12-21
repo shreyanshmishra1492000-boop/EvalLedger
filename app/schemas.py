@@ -122,3 +122,43 @@ class RunCompareResponse(BaseModel):
 class DemoSeedResponse(BaseModel):
     message: Literal["Demo suite and sample runs created"]
     suite_id: int
+
+
+class CategoryRating(BaseModel):
+    category: str
+    stars: float = Field(ge=0.0, le=5.0)
+    passed_count: int
+    total_count: int
+
+
+class TrendPoint(BaseModel):
+    run_id: int
+    run_label: str
+    model_name: str
+    pass_rate: float
+    total_cost_usd: float
+    avg_latency_ms: float
+    created_at: datetime
+
+
+class AnalyticsSummaryResponse(BaseModel):
+    overall_quality_score: float = Field(ge=0.0, le=5.0)
+    overall_pass_rate: float = Field(ge=0.0, le=100.0)
+    total_tests_evaluated: int
+    total_tests_passed: int
+    total_spend_usd: float
+    avg_latency_ms: float
+    category_ratings: list[CategoryRating]
+    trend_points: list[TrendPoint]
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    suite_id: int | None = None
+    run_id: int | None = None
+    provider: Literal["auto", "openai", "gemini", "mock"] = "auto"
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    provider_used: str
