@@ -605,10 +605,12 @@ async def chat(
 ) -> ChatResponse:
     system_context, suite_name, failures = _chat_context(payload, db)
     provider = payload.provider
+    openai_api_key = (settings.OPENAI_API_KEY or "").strip()
+    gemini_api_key = (settings.GEMINI_API_KEY or "").strip()
     if provider == "auto":
-        if settings.OPENAI_API_KEY:
+        if openai_api_key:
             provider = "openai"
-        elif settings.GEMINI_API_KEY:
+        elif gemini_api_key:
             provider = "gemini"
         else:
             provider = "mock"
@@ -632,13 +634,13 @@ async def chat(
     headers: dict[str, str]
     request_body: dict[str, object]
     if provider == "openai":
-        if not settings.OPENAI_API_KEY:
+        if not openai_api_key:
             raise HTTPException(
                 status_code=400,
                 detail="OPENAI_API_KEY is required to use the OpenAI copilot.",
             )
         url = "https://api.openai.com/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {settings.OPENAI_API_KEY}"}
+        headers = {"Authorization": f"Bearer {openai_api_key}"}
         request_body = {
             "model": "gpt-4o-mini",
             "messages": [
@@ -647,7 +649,7 @@ async def chat(
             ],
         }
     else:
-        if not settings.GEMINI_API_KEY:
+        if not gemini_api_key:
             raise HTTPException(
                 status_code=400,
                 detail="GEMINI_API_KEY is required to use the Gemini copilot.",
@@ -662,23 +664,41 @@ async def chat(
             "contents": [{"parts": [{"text": payload.message}]}],
         }
 
+    api_key = openai_api_key if provider == "openai" else gemini_api_key
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
                 url,
                 headers=headers,
                 params=(
-                    {"key": settings.GEMINI_API_KEY}
+                    {"key": gemini_api_key}
                     if provider == "gemini"
                     else None
                 ),
                 json=request_body,
             )
             response.raise_for_status()
-    except httpx.HTTPError as error:
+    except httpx.HTTPStatusError as error:
+        error_message = error.response.text[:200]
+        if api_key:
+            error_message = error_message.replace(api_key, "[REDACTED]")
         raise HTTPException(
             status_code=502,
-            detail=f"{provider.capitalize()} chat request failed.",
+            detail=(
+                f"{provider.capitalize()} API error "
+                f"({error.response.status_code}): {error_message}"
+            ),
+        ) from error
+    except httpx.HTTPError as error:
+        error_message = str(error)
+        if api_key:
+            error_message = error_message.replace(api_key, "[REDACTED]")
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"{provider.capitalize()} API request failed "
+                f"(no HTTP status): {error_message}"
+            ),
         ) from error
 
     return ChatResponse(
