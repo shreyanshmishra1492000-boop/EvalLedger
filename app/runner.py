@@ -63,13 +63,13 @@ async def execute_llm_call(
         output_tokens = _token_count(
             usage.get("completion_tokens"), "usage.completion_tokens"
         )
-    elif model_name == "gemini-2.5-flash":
+    elif model_name == "gemini-3.5-flash-lite":
         if not settings.GEMINI_API_KEY:
             raise ValueError("GEMINI_API_KEY is required to use Gemini models.")
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
                 "https://generativelanguage.googleapis.com/v1beta/models/"
-                "gemini-2.5-flash:generateContent",
+                "gemini-3.5-flash-lite:generateContent",
                 params={"key": settings.GEMINI_API_KEY},
                 json={"contents": [{"parts": [{"text": prompt}]}]},
             )

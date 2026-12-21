@@ -128,8 +128,8 @@ def seed_demo_data(db: Session = Depends(get_db)) -> DemoSeedResponse:
         ),
         EvalRun(
             suite=suite,
-            run_label="v2-gemini-flash",
-            model_name="gemini-2.5-flash",
+            run_label="v2-gemini-3.5-flash-lite",
+            model_name="gemini-3.5-flash-lite",
             prompt_template=(
                 "Identify the ticket intent and priority. Return JSON only. "
                 "Ticket: {input}"
@@ -604,14 +604,15 @@ async def chat(
     db: Session = Depends(get_db),
 ) -> ChatResponse:
     system_context, suite_name, failures = _chat_context(payload, db)
+    auto_selected = payload.provider == "auto"
     provider = payload.provider
     openai_api_key = (settings.OPENAI_API_KEY or "").strip()
     gemini_api_key = (settings.GEMINI_API_KEY or "").strip()
-    if provider == "auto":
-        if openai_api_key:
-            provider = "openai"
-        elif gemini_api_key:
+    if auto_selected:
+        if gemini_api_key:
             provider = "gemini"
+        elif openai_api_key:
+            provider = "openai"
         else:
             provider = "mock"
 
@@ -631,53 +632,83 @@ async def chat(
             reply += " Diagnose these failed cases first: " + "; ".join(failures) + "."
         return ChatResponse(reply=reply, provider_used="mock")
 
-    headers: dict[str, str]
-    request_body: dict[str, object]
-    if provider == "openai":
-        if not openai_api_key:
-            raise HTTPException(
-                status_code=400,
-                detail="OPENAI_API_KEY is required to use the OpenAI copilot.",
-            )
-        url = "https://api.openai.com/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {openai_api_key}"}
-        request_body = {
-            "model": "gpt-4o-mini",
-            "messages": [
-                {"role": "system", "content": system_context},
-                {"role": "user", "content": payload.message},
-            ],
-        }
-    else:
-        if not gemini_api_key:
-            raise HTTPException(
-                status_code=400,
-                detail="GEMINI_API_KEY is required to use the Gemini copilot.",
-            )
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            "gemini-2.5-flash:generateContent"
-        )
-        headers = {}
-        request_body = {
-            "systemInstruction": {"parts": [{"text": system_context}]},
-            "contents": [{"parts": [{"text": payload.message}]}],
-        }
+    providers = [provider]
+    fallback_provider = "openai" if provider == "gemini" else "gemini"
+    fallback_api_key = (
+        openai_api_key if fallback_provider == "openai" else gemini_api_key
+    )
+    if auto_selected and fallback_api_key:
+        providers.append(fallback_provider)
 
-    api_key = openai_api_key if provider == "openai" else gemini_api_key
+    response: httpx.Response
+    api_key = ""
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                url,
-                headers=headers,
-                params=(
-                    {"key": gemini_api_key}
-                    if provider == "gemini"
-                    else None
-                ),
-                json=request_body,
-            )
-            response.raise_for_status()
+            for attempt_index, attempt_provider in enumerate(providers):
+                provider = attempt_provider
+                if provider == "openai":
+                    api_key = openai_api_key
+                    if not api_key:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                "OPENAI_API_KEY is required to use the OpenAI "
+                                "copilot."
+                            ),
+                        )
+                    url = "https://api.openai.com/v1/chat/completions"
+                    headers = {"Authorization": f"Bearer {api_key}"}
+                    params = None
+                    request_body = {
+                        "model": "gpt-4o-mini",
+                        "messages": [
+                            {"role": "system", "content": system_context},
+                            {"role": "user", "content": payload.message},
+                        ],
+                    }
+                else:
+                    api_key = gemini_api_key
+                    if not api_key:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                "GEMINI_API_KEY is required to use the Gemini "
+                                "copilot."
+                            ),
+                        )
+                    url = (
+                        "https://generativelanguage.googleapis.com/v1beta/"
+                        "models/gemini-3.5-flash-lite:generateContent"
+                    )
+                    headers = {}
+                    params = {"key": api_key}
+                    request_body = {
+                        "systemInstruction": {
+                            "parts": [{"text": system_context}]
+                        },
+                        "contents": [
+                            {"parts": [{"text": payload.message}]}
+                        ],
+                    }
+
+                try:
+                    response = await client.post(
+                        url,
+                        headers=headers,
+                        params=params,
+                        json=request_body,
+                    )
+                    response.raise_for_status()
+                except httpx.HTTPStatusError as error:
+                    if (
+                        auto_selected
+                        and attempt_index == 0
+                        and error.response.status_code == 429
+                        and len(providers) > 1
+                    ):
+                        continue
+                    raise
+                break
     except httpx.HTTPStatusError as error:
         error_message = error.response.text[:200]
         if api_key:
@@ -764,7 +795,10 @@ async def create_run(
             status_code=400,
             detail="OPENAI_API_KEY is required to use OpenAI models.",
         )
-    if payload.model_name == "gemini-2.5-flash" and not settings.GEMINI_API_KEY:
+    if (
+        payload.model_name == "gemini-3.5-flash-lite"
+        and not settings.GEMINI_API_KEY
+    ):
         raise HTTPException(
             status_code=400,
             detail="GEMINI_API_KEY is required to use Gemini models.",
